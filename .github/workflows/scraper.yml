@@ -2,7 +2,7 @@ name: Automacao Scraper Leme
 
 on:
   schedule:
-    - cron: '0 9 * * *' # todos os dias às 06:00 (Brasília)
+    - cron: '0 */3 * * *' # a cada 3 horas (horário UTC; em Brasília: 0h, 3h, 6h, 9h, 12h, 15h, 18h, 21h). Se uma coleta ainda estiver rodando, a próxima espera.
   workflow_dispatch: # permite rodar manualmente no painel
 
 concurrency:
@@ -12,7 +12,7 @@ concurrency:
 jobs:
   executar:
     runs-on: ubuntu-latest
-    timeout-minutes: 200
+    timeout-minutes: 150 # cada mercado VTEX tem no máximo 35 min de coleta
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -23,3 +23,4 @@ jobs:
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          JAU_LOJA_URL: ${{ secrets.JAU_LOJA_URL }} # opcional: endereço que escolhe a loja de Leme no site do Jaú Serve
