@@ -6,12 +6,14 @@
 //    removidos e os preços antigos continuam no app).
 //  - Se um mercado vier vazio ou com menos da metade dos produtos de antes, os preços antigos
 //    dele são mantidos (proteção contra site fora do ar ou coleta quebrada).
-//  - Grava imagem, código de barras, marca, disponibilidade, link do produto e data da coleta.
-//    Se essas colunas ainda não existirem no banco, grava só os campos antigos e avisa.
+//  - Grava imagem (com a fonte), código de barras, marca, disponibilidade, link do produto e data da coleta.
+//    Imagens que faltarem são completadas pelo código de barras (outro mercado ou Open Food Facts).
+//    Se alguma coluna ainda não existir no banco, grava sem ela e avisa.
 //  - Preço zero ou vazio não é gravado.
 const { createClient } = require('@supabase/supabase-js');
 const WebSocket = require('ws');
 const { deduplicar, podeSubstituir } = require('./lib/mapear');
+const { completarImagens } = require('./lib/imagens');
 
 const COLETORES = [
   ['Covabra (Leme)', require('./covabra')],
@@ -31,7 +33,8 @@ if (!SUPABASE_KEY) {
 }
 const supabase = createClient(rawUrl, SUPABASE_KEY, { auth: { persistSession: false }, realtime: { transport: WebSocket } });
 
-let soCamposAntigos = false;
+// Colunas que o banco ainda não tem (migração não aplicada): são retiradas das linhas e o resto é gravado
+const colunasAusentes = new Set();
 
 async function contarAtuais(mercado) {
   const { count, error } = await supabase.from('produtos').select('id', { count: 'exact', head: true }).eq('mercado', mercado);
@@ -39,21 +42,25 @@ async function contarAtuais(mercado) {
   return count || 0;
 }
 
-function semCamposNovos(linhas) {
-  return linhas.map(l => Object.fromEntries(CAMPOS_ANTIGOS.map(c => [c, l[c]])));
+function semAusentes(lote) {
+  if (!colunasAusentes.size) return lote;
+  return lote.map(l => Object.fromEntries(Object.entries(l).filter(([k]) => !colunasAusentes.has(k))));
 }
 
 async function inserirLote(lote) {
-  let r = await supabase.from('produtos').insert(soCamposAntigos ? semCamposNovos(lote) : lote).select('id');
-  // Coluna inexistente (migração não aplicada): grava só os campos antigos daqui em diante
-  if (r.error && !soCamposAntigos && /column|coluna|schema cache/i.test(r.error.message)) {
-    console.warn(`⚠️ O banco ainda não tem as colunas novas (${r.error.message}).`);
-    console.warn('   Gravando só nome/preço/link. Rode coletor/sql/002_colunas_coletor.sql no Supabase para salvar imagem e código de barras.');
-    soCamposAntigos = true;
-    r = await supabase.from('produtos').insert(semCamposNovos(lote)).select('id');
+  for (let tentativa = 0; tentativa < 8; tentativa++) {
+    const r = await supabase.from('produtos').insert(semAusentes(lote)).select('id');
+    if (!r.error) return r.data.map(x => x.id);
+    // Ex.: "Could not find the 'imagem_fonte' column of 'produtos' in the schema cache"
+    const m = r.error.message.match(/'([a-z_]+)' column/i);
+    if (m && !CAMPOS_ANTIGOS.includes(m[1]) && !colunasAusentes.has(m[1])) {
+      colunasAusentes.add(m[1]);
+      console.warn(`⚠️ O banco não tem a coluna "${m[1]}"; gravando sem ela. Rode coletor/sql/002_colunas_coletor.sql no Supabase.`);
+      continue;
+    }
+    throw new Error(r.error.message);
   }
-  if (r.error) throw new Error(r.error.message);
-  return r.data.map(x => x.id);
+  throw new Error('colunas ausentes demais; verifique a tabela produtos');
 }
 
 async function substituirMercado(mercado, linhas) {
@@ -87,6 +94,8 @@ async function substituirMercado(mercado, linhas) {
   const inicio = Date.now();
   const resumo = [];
   try {
+    // 1) Coleta todos os mercados
+    const coletas = [];
     for (const [mercado, coletar] of COLETORES) {
       console.log(`\n--- ${mercado} ---`);
       let linhas = [];
@@ -95,9 +104,21 @@ async function substituirMercado(mercado, linhas) {
       } catch (erro) {
         console.error(`❌ ${mercado}: coleta falhou (${erro.message}).`);
       }
+      console.log(`📦 ${mercado}: ${linhas.length} produtos · ${linhas.filter(l => l.imagem_url).length} com imagem do mercado · ${linhas.filter(l => l.gtin).length} com código de barras`);
+      coletas.push([mercado, linhas]);
+    }
+    // 2) Completa as imagens que faltaram (outro mercado com o mesmo código de barras → Open Food Facts)
+    console.log('\n--- Imagens ---');
+    try {
+      await completarImagens(coletas.flatMap(([, l]) => l));
+    } catch (erro) {
+      console.error(`⚠️ Falha ao completar imagens (${erro.message}); seguindo com as que já existem.`);
+    }
+    // 3) Grava cada mercado com segurança
+    console.log('\n--- Gravando no Supabase ---');
+    for (const [mercado, linhas] of coletas) {
       const comImagem = linhas.filter(l => l.imagem_url).length;
       const comGtin = linhas.filter(l => l.gtin).length;
-      console.log(`📦 ${mercado}: ${linhas.length} produtos · ${comImagem} com imagem · ${comGtin} com código de barras`);
       resumo.push(Object.assign(await substituirMercado(mercado, linhas), { comImagem, comGtin }));
     }
   } catch (erro) {

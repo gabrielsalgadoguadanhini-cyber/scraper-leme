@@ -1,0 +1,22 @@
+COLETOR DO COMPARAKI - COMO SUBIR NO GITHUB (repositório scraper-leme)
+
+1) No repositório scraper-leme, substitua/adicione TODOS os arquivos deste zip,
+   mantendo as pastas como estão:
+     index.js, covabra.js, savegnago.js, tenda.js, jauserve.js
+     lib/ (imagens.js, mapear.js, vtex.js)
+     package.json, .gitignore, README.md, sql/
+     .github/workflows/scraper.yml   <- agendamento a cada 3 horas
+   NÃO suba a pasta node_modules nem package-lock.json antigo (se houver no repositório, pode apagar).
+   Obs.: a pasta .github fica escondida no Mac (Finder: Cmd + Shift + . para mostrar).
+   Se o upload dela falhar: Add file > Create new file > nome ".github/workflows/scraper.yml" > colar o conteúdo.
+
+2) Settings > Secrets and variables > Actions: confirme que existem
+     SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY  (se o coletor já rodava, já existem).
+
+3) Actions > "Automacao Scraper Leme" > Run workflow (roda na hora).
+   Leva de alguns minutos a ~1 hora. No fim do log aparece, por mercado,
+   quantos produtos vieram, quantos com foto e com código de barras.
+   Mande esse trecho final do log para o Vitor.
+
+Depois disso é automático: roda sozinho a cada 3 horas.
+O banco (Supabase) não precisa de nenhuma alteração.
